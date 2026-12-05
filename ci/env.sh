@@ -41,6 +41,11 @@ case "$TARGET" in
   freebsd-*)
     FAMILY=freebsd; CMAKE_SYSTEM=FreeBSD; EXT=tar.gz
     ;;
+  apk-*)
+    FAMILY=android; CMAKE_SYSTEM=Android; EXT=zip; TLS=openssl
+    NDK="${NDK:-/opt/android-ndk}"
+    TOOLCHAIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64"
+    ;;
 esac
 
 case "$TARGET" in
@@ -99,10 +104,30 @@ case "$TARGET" in
     EXTRA_LDFLAGS="-L$SYSROOT/usr/lib -L$SYSROOT/lib"
     EXTRA_LIBS="-lexecinfo"
     ;;
+  apk-arm64)
+    TRIPLE=aarch64-linux-android; ANDROID_ABI=arm64-v8a
+    ANDROID_PREFIX="$TOOLCHAIN/bin/aarch64-linux-android33-"
+    CC="${ANDROID_PREFIX}clang"; CXX="${ANDROID_PREFIX}clang++"
+    OPENSSL_TARGET=android-arm64
+    ;;
+  apk-x86)
+    TRIPLE=i686-linux-android; ANDROID_ABI=x86
+    ANDROID_PREFIX="$TOOLCHAIN/bin/i686-linux-android33-"
+    CC="${ANDROID_PREFIX}clang"; CXX="${ANDROID_PREFIX}clang++"
+    OPENSSL_TARGET=android-x86
+    ;;
   *) echo "unknown TARGET=$TARGET" >&2; exit 1 ;;
 esac
 
-export CC CXX AR RANLIB STRIP TRIPLE FAMILY TLS OPENSSL_TARGET SYSROOT PF BUILD DIST VERSION PROJECT
+if [ "$FAMILY" = android ]; then
+  export ANDROID_NDK_HOME="$NDK" NDK
+  AR="$TOOLCHAIN/bin/llvm-ar"; RANLIB="$TOOLCHAIN/bin/llvm-ranlib"; STRIP="$TOOLCHAIN/bin/llvm-strip"
+  EXTRA_CPPFLAGS="-D__ANDROID_API__=33"
+  EXTRA_LDFLAGS=""
+  LIBS=""
+fi
+
+export CC CXX AR RANLIB STRIP TRIPLE FAMILY TLS OPENSSL_TARGET SYSROOT PF BUILD DIST VERSION PROJECT ANDROID_ABI ANDROID_PREFIX NDK TOOLCHAIN
 export PKG_CONFIG_PATH="$PF/lib/pkgconfig"
 export CPPFLAGS="-I$PF/include $EXTRA_CPPFLAGS"
 export LDFLAGS="-L$PF/lib $EXTRA_LDFLAGS"

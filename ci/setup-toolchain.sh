@@ -35,3 +35,17 @@ case "$TARGET" in
   *)
     echo "unknown target: $TARGET" >&2; exit 1 ;;
 esac
+
+# Android NDK（apk-* 目标）
+case "$TARGET" in
+  apk-*)
+    NDK_VERSION=r25c
+    if [ ! -x /opt/android-ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang ]; then
+      curl -fsSL --retry 3 -o /tmp/ndk.zip "https://dl.google.com/android/repository/android-ndk-${NDK_VERSION}-linux.zip"
+      sudo mkdir -p /opt/android-ndk
+      sudo unzip -q /tmp/ndk.zip -d /opt
+      sudo rm -rf /opt/android-ndk && sudo mv "/opt/android-ndk-${NDK_VERSION}" /opt/android-ndk
+    fi
+    /opt/android-ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang --version | head -1
+    ;;
+esac
