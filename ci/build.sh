@@ -6,13 +6,15 @@ source "$HERE/env.sh"
 ROOT="$(cd "$HERE/.." && pwd)"
 SRC="$BUILD/src"; mkdir -p "$SRC"
 
-# autopoint 缺失时用空壳顶上（po/ 已随源码提供）
+# autopoint 缺失时的兜底：空壳 + 预置 gettext 辅助文件（po/ 已随源码提供，不改 configure.ac）
 if ! command -v autopoint >/dev/null 2>&1; then
   mkdir -p "$BUILD/bin"
   printf '#!/bin/sh\nexit 0\n' > "$BUILD/bin/autopoint"
   chmod +x "$BUILD/bin/autopoint"
   export PATH="$BUILD/bin:$PATH"
 fi
+[ -f "$ROOT/config.rpath" ] || cp "$HERE/gettext/config.rpath" "$ROOT/config.rpath"
+[ -f "$ROOT/ABOUT-NLS" ] || cp "$HERE/gettext/ABOUT-NLS" "$ROOT/ABOUT-NLS"
 
 echo "### target=$TARGET family=$FAMILY triple=$TRIPLE tls=$TLS openssl_target=$OPENSSL_TARGET"
 echo "### CC=$CC CXX=$CXX"
