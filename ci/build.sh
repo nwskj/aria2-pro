@@ -109,7 +109,17 @@ cmake --install "$SRC/ssh2/build" >> "$BUILD/ssh2.log" 2>&1
 
 echo "### 5/5 aria2"
 cd "$ROOT"
-[ -x ./configure ] || autoreconf -fi
+# 仓库未附带 4 个 autoconf 宏文件（aria2_arg/ax_*/fallocate），补齐后自生成 configure（不修改源码）
+for f in aria2_arg.m4 ax_check_compile_flag.m4 ax_cxx_compile_stdcxx.m4 fallocate.m4; do
+  [ -f "m4/$f" ] || cp "$HERE/m4/$f" "m4/$f"
+done
+[ -f config.rpath ] || cp "$HERE/gettext/config.rpath" ./config.rpath
+[ -f ABOUT-NLS ] || cp "$HERE/gettext/ABOUT-NLS" ./ABOUT-NLS
+[ -f po/Makefile.in.in ] || cp "$HERE/gettext/po-Makefile.in.in" po/Makefile.in.in
+if [ ! -x ./configure ] || grep -q 'ARIA2_ARG_WITH(' ./configure 2>/dev/null; then
+  rm -f ./configure
+  autoreconf -fi
+fi
 if [ "$TLS" = openssl ]; then A2_TLS=(--with-openssl --without-gnutls --without-appletls --without-wintls)
 else A2_TLS=(--without-openssl --without-gnutls --without-appletls --with-wintls); fi
 A2_EXTRA=()
