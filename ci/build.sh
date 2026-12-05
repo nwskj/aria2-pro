@@ -5,21 +5,23 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 source "$HERE/env.sh"
 ROOT="$(cd "$HERE/.." && pwd)"
 SRC="$BUILD/src"; mkdir -p "$SRC"
+CACHE="$ROOT/.cache/src"; mkdir -p "$CACHE"
 
-# autopoint 缺失时的兜底：空壳 + 预置 gettext 辅助文件（po/ 已随源码提供，不改 configure.ac）
+# autopoint 缺失时用空壳顶上（po/ 与 gettext 辅助文件由 ci/ 提供，不改 configure.ac）
 if ! command -v autopoint >/dev/null 2>&1; then
   mkdir -p "$BUILD/bin"
   printf '#!/bin/sh\nexit 0\n' > "$BUILD/bin/autopoint"
   chmod +x "$BUILD/bin/autopoint"
   export PATH="$BUILD/bin:$PATH"
 fi
-[ -f "$ROOT/config.rpath" ] || cp "$HERE/gettext/config.rpath" "$ROOT/config.rpath"
-[ -f "$ROOT/ABOUT-NLS" ] || cp "$HERE/gettext/ABOUT-NLS" "$ROOT/ABOUT-NLS"
 
 echo "### target=$TARGET family=$FAMILY triple=$TRIPLE tls=$TLS openssl_target=$OPENSSL_TARGET"
 echo "### CC=$CC CXX=$CXX"
 
-dl() { [ -s "$SRC/$2" ] || curl -fsSL --retry 5 --retry-delay 3 -o "$SRC/$2" "$1"; }
+dl() { # 依赖压缩包统一缓存，跨目标复用，不再重复下载
+  [ -s "$CACHE/$2" ] || curl -fsSL --retry 5 --retry-delay 3 -o "$CACHE/$2" "$1"
+  [ -s "$SRC/$2" ] || ln -sf "$CACHE/$2" "$SRC/$2"
+}
 
 ZLIB_VER=1.3.1; EXPAT_VER=2.6.4; CARES_VER=1.34.2; SSH2_VER=1.11.1; SSL_VER=1.1.1w
 dl "https://github.com/madler/zlib/releases/download/v${ZLIB_VER}/zlib-${ZLIB_VER}.tar.gz" zlib.tar.gz
@@ -61,27 +63,50 @@ else
 fi
 
 echo "### 1/5 zlib"
+if [ -f "$PF/lib/libz.a" ] || [ -f "$PF/lib/libzlibstatic.a" ]; then echo "  cached"; else
 cmake -S "$SRC/zlib" -B "$SRC/zlib/build" "${CMAKE_ARGS[@]}" -DBUILD_SHARED_LIBS=OFF -DZLIB_BUILD_EXAMPLES=OFF > "$BUILD/zlib.log" 2>&1
 cmake --build "$SRC/zlib/build" -j"$(nproc)" >> "$BUILD/zlib.log" 2>&1
 cmake --install "$SRC/zlib/build" >> "$BUILD/zlib.log" 2>&1
+fi
+# Windows 下 zlib 静态库名是 libzlibstatic.a，补一个 -lz 需要的 libz.a
+[ -f "$PF/lib/libz.a" ] || { [ -f "$PF/lib/libzlibstatic.a" ] && ln -sf libzlibstatic.a "$PF/lib/libz.a"; }
 
 echo "### 2/5 expat"
+if [ -f "$PF/lib/libexpat.a" ]; then echo "  cached"; else
 cmake -S "$SRC/expat" -B "$SRC/expat/build" "${CMAKE_ARGS[@]}" \
   -DEXPAT_BUILD_TOOLS=OFF -DEXPAT_BUILD_EXAMPLES=OFF -DEXPAT_BUILD_TESTS=OFF -DEXPAT_SHARED_LIBS=OFF > "$BUILD/expat.log" 2>&1
 cmake --build "$SRC/expat/build" -j"$(nproc)" >> "$BUILD/expat.log" 2>&1
 cmake --install "$SRC/expat/build" >> "$BUILD/expat.log" 2>&1
+fi
 
 echo "### 3/5 c-ares"
+if [ -f "$PF/lib/libcares.a" ]; then echo "  cached"; else
 cmake -S "$SRC/cares" -B "$SRC/cares/build" "${CMAKE_ARGS[@]}" \
   -DCARES_STATIC=ON -DCARES_SHARED=OFF -DCARES_BUILD_TESTS=OFF -DCARES_BUILD_TOOLS=OFF -DCARES_BUILD_CONTAINER_EXAMPLES=OFF > "$BUILD/cares.log" 2>&1
 cmake --build "$SRC/cares/build" -j"$(nproc)" >> "$BUILD/cares.log" 2>&1
 cmake --install "$SRC/cares/build" >> "$BUILD/cares.log" 2>&1
+fi
 
 if [ "$TLS" = openssl ]; then
   echo "### 4a/5 openssl ($OPENSSL_TARGET)"
-  if [ "$FAMILY" = android ]; then
-    ( cd "$SRC/openssl" && \
-      ./Configure "$OPENSSL_TARGET" --cross-compile-prefix="$ANDROID_PREFIX" \
+  if [ -f "$PF/lib/libssl.a" ]; then
+    echo "  cached"
+  elif [ "$FAMILY" = android ]; then
+    # OpenSSL 的 Configure 只认 <prefix>gcc 这类命名，Android 用 clang，先做软链接层
+    XBIN="$BUILD/xbin"; mkdir -p "$XBIN"
+    for tool in gcc cc g++ c++ ar ranlib strip; do
+      case "$tool" in
+        gcc|cc)  tgt=clang ;;
+        g++|c++) tgt=clang++ ;;
+        ar)      tgt=llvm-ar ;;
+        ranlib)  tgt=llvm-ranlib ;;
+        strip)   tgt=llvm-strip ;;
+      esac
+      ln -sf "${ANDROID_PREFIX}${tgt}" "$XBIN/${TRIPLE}33-$tool"
+      ln -sf "${ANDROID_PREFIX}${tgt}" "$XBIN/${TRIPLE}-$tool"
+    done
+    ( cd "$SRC/openssl" && PATH="$XBIN:$PATH" \
+      ./Configure "$OPENSSL_TARGET" --cross-compile-prefix="$XBIN/${TRIPLE}33-" \
         --prefix="$PF" --openssldir="$PF/ssl" no-shared no-tests -D__ANDROID_API__=33 \
         > "$BUILD/openssl.log" 2>&1 && \
       make -j"$(nproc)" build_libs >> "$BUILD/openssl.log" 2>&1 && \
@@ -97,6 +122,7 @@ if [ "$TLS" = openssl ]; then
 fi
 
 echo "### 4b/5 libssh2"
+if [ -f "$PF/lib/libssh2.a" ]; then echo "  cached"; else
 if [ "$TLS" = openssl ]; then
   SSH2_CRYPTO=(-DCRYPTO_BACKEND=OpenSSL -DOPENSSL_ROOT_DIR="$PF" -DOPENSSL_USE_STATIC_LIBS=TRUE)
 else
@@ -106,10 +132,11 @@ cmake -S "$SRC/ssh2" -B "$SRC/ssh2/build" "${CMAKE_ARGS[@]}" "${SSH2_CRYPTO[@]}"
   -DBUILD_SHARED_LIBS=OFF -DBUILD_EXAMPLES=OFF -DBUILD_TESTING=OFF > "$BUILD/ssh2.log" 2>&1
 cmake --build "$SRC/ssh2/build" -j"$(nproc)" >> "$BUILD/ssh2.log" 2>&1
 cmake --install "$SRC/ssh2/build" >> "$BUILD/ssh2.log" 2>&1
+fi
 
 echo "### 5/5 aria2"
 cd "$ROOT"
-# 仓库未附带 4 个 autoconf 宏文件（aria2_arg/ax_*/fallocate），补齐后自生成 configure（不修改源码）
+# 仓库未附带 4 个 autoconf 宏文件与 gettext 辅助文件，补齐后自生成 configure（不修改源码）
 for f in aria2_arg.m4 ax_check_compile_flag.m4 ax_cxx_compile_stdcxx.m4 fallocate.m4; do
   [ -f "m4/$f" ] || cp "$HERE/m4/$f" "m4/$f"
 done
@@ -122,23 +149,30 @@ if [ ! -x ./configure ] || grep -q 'ARIA2_ARG_WITH(' ./configure 2>/dev/null; th
 fi
 if [ "$TLS" = openssl ]; then A2_TLS=(--with-openssl --without-gnutls --without-appletls --without-wintls)
 else A2_TLS=(--without-openssl --without-gnutls --without-appletls --with-wintls); fi
-A2_EXTRA=()
-[ "$FAMILY" = android ] && A2_EXTRA=(--disable-nls --without-libxml2 --without-sqlite3)
-./configure --build="$(dpkg-architecture -qDEB_BUILD_GNU_TYPE)" --host="$TRIPLE" \
+
+# 源码树若被就地 configure 过，先清理，避免 "source directory already configured"
+if [ -f "$ROOT/config.status" ]; then ( cd "$ROOT" && make distclean >/dev/null 2>&1 || true ); fi
+
+# 独立构建目录，多个目标互不污染
+A2BUILD="$BUILD/a2"; rm -rf "$A2BUILD"; mkdir -p "$A2BUILD"; cd "$A2BUILD"
+"$ROOT/configure" --build="$(dpkg-architecture -qDEB_BUILD_GNU_TYPE)" --host="$TRIPLE" \
   --prefix="$BUILD/inst" \
   "${A2_TLS[@]}" \
   --enable-bittorrent --enable-metalink --with-libexpat --with-libcares --with-libssh2 \
   --without-libxml2 --without-sqlite3 --disable-nls \
   > "$BUILD/aria2-configure.log" 2>&1
-make -j"$(nproc)" > "$BUILD/aria2-make.log" 2>&1
+MK_LDFLAGS="$LDFLAGS"
+# linux 用 libtool 的 -all-static 才能真正静态链接
+[ "$FAMILY" = linux ] && MK_LDFLAGS="$LDFLAGS -all-static"
+make -j"$(nproc)" LDFLAGS="$MK_LDFLAGS" > "$BUILD/aria2-make.log" 2>&1
 
-BIN="$ROOT/src/aria2c.exe"; [ -f "$BIN" ] || BIN="$ROOT/src/aria2c"
+BIN="$A2BUILD/src/aria2c.exe"; [ -f "$BIN" ] || BIN="$A2BUILD/src/aria2c"
 "$STRIP" "$BIN" || true
 file "$BIN"
 
 echo "### package"
 STAGE="$BUILD/stage"; rm -rf "$STAGE"; mkdir -p "$STAGE"
-cp "$BIN" "$STAGE/aria2c.exe" 2>/dev/null || cp "$BIN" "$STAGE/aria2c"
+if [ "$FAMILY" = windows ]; then cp "$BIN" "$STAGE/aria2c.exe"; else cp "$BIN" "$STAGE/aria2c"; fi
 cp "$ROOT/ci/aria2.conf" "$STAGE/aria2.conf"
 cp "$ROOT/ci/README.txt" "$STAGE/README.txt"
 cp "$ROOT/ci/cacert.pem" "$STAGE/cacert.pem"
@@ -153,3 +187,5 @@ else
 fi
 ls -l "$DIST/$NAME"
 echo "### done $NAME"
+# 及时释放中间产物，避免磁盘撑满
+rm -rf "$BUILD/a2" "$BUILD/src" "$BUILD/stage"

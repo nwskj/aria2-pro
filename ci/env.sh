@@ -33,6 +33,7 @@ mk_wrap() { # name, command...
 case "$TARGET" in
   windows-*)
     FAMILY=windows; CMAKE_SYSTEM=Windows; TLS=wintls; EXT=zip
+    EXTRA_CPPFLAGS="-DCARES_STATICLIB -DLIBSSH2_WINCNG_STATIC"
     EXTRA_LIBS="-lws2_32 -lcrypt32 -lsecur32 -ladvapi32 -liphlpapi -lgdi32 -luser32 -lshell32"
     ;;
   linux-*)
@@ -97,12 +98,12 @@ case "$TARGET" in
     esac
     SYSROOT="/opt/freebsd-sysroot/$FB_ARCH"
     mk_wrap cc clang-15 --target="$TRIPLE" --sysroot="$SYSROOT" --ld-path=/usr/bin/ld.lld-15
-    mk_wrap c++ clang++-15 --target="$TRIPLE" --sysroot="$SYSROOT" --ld-path=/usr/bin/ld.lld-15
+    mk_wrap c++ clang++-15 --target="$TRIPLE" --sysroot="$SYSROOT" -stdlib=libc++ --ld-path=/usr/bin/ld.lld-15
     CC="$WRAP/cc"; CXX="$WRAP/c++"
     AR=llvm-ar-15; RANLIB=llvm-ranlib-15; STRIP=llvm-strip-15
     EXTRA_CPPFLAGS="-I$SYSROOT/usr/include"
     EXTRA_LDFLAGS="-L$SYSROOT/usr/lib -L$SYSROOT/lib"
-    EXTRA_LIBS="-lexecinfo"
+    EXTRA_LIBS="-lexecinfo -lpthread"
     ;;
   apk-arm64)
     TRIPLE=aarch64-linux-android; ANDROID_ABI=arm64-v8a
@@ -130,5 +131,5 @@ fi
 export CC CXX AR RANLIB STRIP TRIPLE FAMILY TLS OPENSSL_TARGET SYSROOT PF BUILD DIST VERSION PROJECT ANDROID_ABI ANDROID_PREFIX NDK TOOLCHAIN
 export PKG_CONFIG_PATH="$PF/lib/pkgconfig"
 export CPPFLAGS="-I$PF/include $EXTRA_CPPFLAGS"
-export LDFLAGS="-L$PF/lib $EXTRA_LDFLAGS $STATIC_FLAGS"
+export LDFLAGS="-L$PF/lib $EXTRA_LDFLAGS"
 export LIBS="$EXTRA_LIBS"
