@@ -44,3 +44,8 @@ compile
 main.log
 main.trs
 test-suite.log
+
+# ci artifacts
+.build-*/
+.prefix-*/
+dist/

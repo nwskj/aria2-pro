@@ -1,0 +1,88 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（留空则取 configure.ac 里的 aria2 版本）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - windows-amd64
+          - windows-386
+          - windows-arm64
+          - linux-amd64
+          - linux-386
+          - linux-arm64
+          - linux-arm
+          - freebsd-amd64
+          - freebsd-386
+          - freebsd-arm64
+          - freebsd-arm
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ github.event.inputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装基础工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential autoconf automake libtool pkg-config \
+            gettext cmake ninja-build zip unzip xz-utils curl file dpkg-dev
+
+      - name: 安装交叉工具链
+        run: bash ci/setup-toolchain.sh "$TARGET"
+
+      - name: 下载 FreeBSD sysroot
+        if: startsWith(matrix.target, 'freebsd-')
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            freebsd-amd64) A=amd64; R=14.4-RELEASE ;;
+            freebsd-386)   A=i386;  R=14.4-RELEASE ;;
+            freebsd-arm64) A=arm64; R=14.4-RELEASE ;;
+            freebsd-arm)   A=armv7; R=13.5-RELEASE ;;
+          esac
+          sudo mkdir -p "/opt/freebsd-sysroot/$A"
+          curl -fsSL --retry 5 -o /tmp/base.txz "https://download.freebsd.org/releases/$A/$R/base.txz"
+          sudo tar xf /tmp/base.txz -C "/opt/freebsd-sysroot/$A"
+          ls "/opt/freebsd-sysroot/$A/usr/lib/libc.a"
+
+      - name: 编译
+        run: bash ci/build.sh
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: 发布 Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true
