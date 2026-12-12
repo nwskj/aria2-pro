@@ -37,7 +37,7 @@ jobs:
       TARGET: ${{ matrix.target }}
       VERSION: ${{ github.event.inputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: 安装基础工具
         run: |
@@ -76,7 +76,7 @@ jobs:
     needs: build
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: 安装验证工具
         run: |
           sudo apt-get update
